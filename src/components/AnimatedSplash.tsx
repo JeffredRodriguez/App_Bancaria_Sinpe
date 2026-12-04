@@ -1,6 +1,6 @@
 import { LinearGradient } from "expo-linear-gradient";
 import { AnimatePresence, MotiView } from "moti";
-import { Image, Platform, StyleProp, StyleSheet, Text, View, ViewStyle } from "react-native";
+import { Image, Platform, StyleProp, StyleSheet, View, ViewStyle } from "react-native";
 
 import { useTheme } from "@/theme/ThemeProvider";
 
@@ -21,17 +21,17 @@ const AnimatedSplash = ({ visible, style }: AnimatedSplashProps) => {
         <MotiView
           key="app-bancaria-splash"
           pointerEvents="auto"
-          style={[StyleSheet.absoluteFillObject, styles.overlay, style]}
+          style={[StyleSheet.absoluteFill, styles.overlay, style]}
           from={{ opacity: 1 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ type: "timing", duration: 420 }}
+          transition={{ opacity: { type: "timing", duration: 420 } }}
         >
           <LinearGradient
             colors={[palette.background, "#4b0710", "#a31625"]}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
-            style={StyleSheet.absoluteFillObject}
+            style={StyleSheet.absoluteFill}
           />
 
           <View style={styles.content}>
@@ -39,20 +39,15 @@ const AnimatedSplash = ({ visible, style }: AnimatedSplashProps) => {
               style={styles.logoWrapper}
               from={{ opacity: 0, scale: 0.82 }}
               animate={{ opacity: 1, scale: 1 }}
-              transition={{ type: "timing", duration: 620, delay: 120 }}
+              transition={{
+                opacity: { type: "timing", duration: 620, delay: 120 },
+                scale: { type: "timing", duration: 620, delay: 120 },
+              }}
             >
               {Platform.OS !== "web" && <View style={styles.logoGlow} />}
               <Image source={logo} style={styles.logo} resizeMode="contain" />
             </MotiView>
 
-            <MotiView
-              style={styles.copyWrapper}
-              from={{ opacity: 0, translateY: 10 }}
-              animate={{ opacity: 1, translateY: 0 }}
-              transition={{ type: "timing", duration: 500, delay: 340 }}
-            >
-              <Text style={styles.copyTitle}>Banco Costa Rica</Text>
-            </MotiView>
           </View>
         </MotiView>
       ) : null}
@@ -95,23 +90,6 @@ const styles = StyleSheet.create({
   logo: {
     width: "92%",
     height: "92%",
-  },
-  copyWrapper: {
-    alignItems: "center",
-    gap: 8,
-  },
-  copyTitle: {
-    fontSize: 22,
-    fontWeight: "700",
-    letterSpacing: 1.4,
-    color: "#FFF4F2",
-    textTransform: "uppercase",
-  },
-  copySubtitle: {
-    fontSize: 14,
-    color: "rgba(255,240,238,0.78)",
-    textAlign: "center",
-    lineHeight: 20,
   },
 });
 

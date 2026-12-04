@@ -1,9 +1,10 @@
 import { MaterialCommunityIcons } from "@expo/vector-icons";
+import * as LocalAuthentication from "expo-local-authentication";
 import { useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { MotiView } from "moti";
 import { useEffect, useMemo, useState } from "react";
-import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import FuturisticBackground from "@/components/FuturisticBackground";
 import NeonSelectField from "@/components/NeonSelectField";
@@ -117,9 +118,6 @@ const ID_TYPE_OPTIONS = [
   },
 ] as const;
 
-const resolveIdTypeValueFromLabel = (label: string) =>
-  ID_TYPE_OPTIONS.find((option) => option.label === label)?.value;
-
 const withOpacity = (color: string, alpha: number) => {
   if (color.startsWith("#")) {
     let hex = color.slice(1);
@@ -155,11 +153,6 @@ const LoginScreen = () => {
     login,
     isAuthenticated,
     user,
-    biometricRegistered,
-    biometricLastSync,
-    biometricAttempts,
-    simulateBiometricValidation,
-    registerBiometrics,
   } = useBankStore();
   const [idRaw, setIdRaw] = useState("");
   const [phoneRaw, setPhoneRaw] = useState("");
@@ -208,22 +201,6 @@ const LoginScreen = () => {
       setIdType(match.value);
     }
   }, [user.idType]);
-
-  const biometricHistory = useMemo(
-    () => biometricAttempts.slice(0, 3),
-    [biometricAttempts],
-  );
-
-  const biometricStatusLabel = biometricRegistered ? "Activo" : "Pendiente";
-  const biometricStatusStyle = biometricRegistered
-    ? styles.biometricStatusActive
-    : styles.biometricStatusPending;
-  const biometricSubtitle = biometricRegistered && biometricLastSync
-    ? `Última sincronización ${new Date(biometricLastSync).toLocaleTimeString("es-CR", {
-        hour: "2-digit",
-        minute: "2-digit",
-      })}`
-    : "Registra datos biométricos simulados en este dispositivo.";
 
   const selectedIdType = useMemo(
     () =>
@@ -295,48 +272,61 @@ const LoginScreen = () => {
     }, 600);
   };
 
-  const handleProvisionBiometrics = () => {
+  const handleBiometricLogin = async () => {
     if (biometricLoading) {
       return;
     }
-    setError(null);
-    registerBiometrics({ displayName: "FaceGraph Sensor v2" });
-    setBiometricHint("Biometría de demostración registrada en tu dispositivo.");
-  };
-
-  const handleBiometricLogin = async () => {
-    if (!biometricRegistered || biometricLoading) {
-      return;
-    }
-    setError(null);
     setBiometricHint(null);
     setBiometricLoading(true);
     try {
-      const { success, deviceName } = await simulateBiometricValidation({ expectedMatch: true });
-      if (!success) {
-        setError("No pudimos validar tu biometría. Usa tus datos o intenta de nuevo.");
-        setBiometricHint(`Intento biométrico fallido con ${deviceName}.`);
+      if (Platform.OS === "web") {
+        setBiometricHint("El acceso biométrico está disponible desde la aplicación móvil.");
         return;
       }
-      const resolvedType = resolveIdTypeValueFromLabel(user.idType) ?? idType;
-      if (resolvedType !== idType) {
-        setIdType(resolvedType);
+
+      const [hasHardware, isEnrolled] = await Promise.all([
+        LocalAuthentication.hasHardwareAsync(),
+        LocalAuthentication.isEnrolledAsync(),
+      ]);
+      if (!hasHardware) {
+        setBiometricHint("Este dispositivo no cuenta con un sensor biométrico compatible.");
+        return;
       }
-      const sanitizedId = sanitizeIdInput(resolvedType, user.id);
-      const sanitizedPhone = sanitizePhoneInput(user.phone);
-      setIdRaw(sanitizedId);
-      setPhoneRaw(sanitizedPhone);
-      setBiometricHint(`Biometría validada en ${deviceName}. Ingresando...`);
+      if (!isEnrolled) {
+        setBiometricHint("Configura tu huella o biometría en los ajustes del dispositivo para continuar.");
+        return;
+      }
+
+      const result = await LocalAuthentication.authenticateAsync({
+        promptMessage: "Desbloquea tu cuenta",
+        cancelLabel: "Cancelar",
+        disableDeviceFallback: true,
+      });
+      if (!result.success) {
+        setBiometricHint(
+          result.error === "user_cancel"
+            ? "Autenticación cancelada."
+            : "No se pudo confirmar tu identidad. Inténtalo de nuevo.",
+        );
+        return;
+      }
+
       const loggedIn = login({
-        id: formatIdValue(resolvedType, sanitizedId),
-        phone: formatPhoneNumber(sanitizedPhone),
+        id: user.id,
+        phone: user.phone,
         idType: user.idType,
       });
       if (loggedIn) {
         router.replace("/(app)/home");
+      } else {
+        setBiometricHint("No fue posible recuperar los datos de acceso de este dispositivo.");
       }
-    } catch (err) {
-      setError("Ocurrió un error con la validación biométrica.");
+    } catch (error) {
+      setBiometricHint(
+        error instanceof Error
+          ? `No se pudo iniciar la autenticación biométrica: ${error.message}`
+          : "No se pudo iniciar la autenticación biométrica.",
+      );
     } finally {
       setBiometricLoading(false);
     }
@@ -354,12 +344,18 @@ const LoginScreen = () => {
           style={styles.container}
           from={{ opacity: 0, translateY: 24 }}
           animate={{ opacity: 1, translateY: 0 }}
-          transition={{ type: "timing", duration: 500 }}
+          transition={{
+            opacity: { type: "timing", duration: 500 },
+            translateY: { type: "timing", duration: 500 },
+          }}
         >
           <MotiView
             from={{ opacity: 0, translateY: 30 }}
             animate={{ opacity: 1, translateY: 0 }}
-            transition={{ type: "timing", duration: 600 }}
+            transition={{
+              opacity: { type: "timing", duration: 600 },
+              translateY: { type: "timing", duration: 600 },
+            }}
             style={styles.header}
           >
             <View style={styles.logoBadge}>
@@ -382,7 +378,10 @@ const LoginScreen = () => {
             <MotiView
               from={{ opacity: 0, translateY: 24 }}
               animate={{ opacity: 1, translateY: 0 }}
-              transition={{ type: "timing", duration: 600, delay: 150 }}
+              transition={{
+                opacity: { type: "timing", duration: 600, delay: 150 },
+                translateY: { type: "timing", duration: 600, delay: 150 },
+              }}
               style={styles.card}
             >
               <Text style={styles.cardTitle}>Datos de acceso</Text>
@@ -443,86 +442,75 @@ const LoginScreen = () => {
                 loading={loading}
               />
               <View style={styles.biometricSection}>
-                <View style={styles.biometricHeader}>
-                  <View style={styles.biometricIcon}>
+                <View style={styles.biometricCopy}>
+                  <Text style={styles.biometricTitle}>Acceso biométrico</Text>
+                  <Text style={styles.biometricSubtitle}>
+                    Usa la huella o el método biométrico configurado en este dispositivo.
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={handleBiometricLogin}
+                  disabled={biometricLoading}
+                  style={styles.biometricPressable}
+                  accessibilityRole="button"
+                  accessibilityLabel="Ingresar con huella o biometría"
+                  accessibilityHint="Abre la autenticación segura del dispositivo"
+                >
+                  <MotiView
+                    key={biometricLoading ? "biometric-scanning" : "biometric-idle"}
+                    style={styles.biometricOval}
+                    from={{ scale: 1, opacity: 0.8 }}
+                    animate={
+                      biometricLoading
+                        ? { scale: 1.06, opacity: 1 }
+                        : { scale: 1, opacity: 0.9 }
+                    }
+                    transition={{
+                      scale: {
+                        type: "timing",
+                        duration: 850,
+                        loop: biometricLoading,
+                      },
+                      opacity: {
+                        type: "timing",
+                        duration: 850,
+                        loop: biometricLoading,
+                      },
+                    }}
+                  >
                     <MaterialCommunityIcons
                       name="fingerprint"
-                      size={22}
-                      color={palette.textPrimary}
+                      size={52}
+                      color={palette.accentCyan}
                     />
-                  </View>
-                  <View style={styles.biometricCopy}>
-                    <Text style={styles.biometricTitle}>Biometría simulada</Text>
-                    <Text style={styles.biometricSubtitle}>{biometricSubtitle}</Text>
-                  </View>
-                  <View style={[styles.biometricStatus, biometricStatusStyle]}>
-                    <Text style={styles.biometricStatusText}>{biometricStatusLabel}</Text>
-                  </View>
-                </View>
-                {biometricHistory.length > 0 ? (
-                  <View style={styles.biometricHistory}>
-                    {biometricHistory.map((attempt) => {
-                      const timeLabel = new Date(attempt.timestamp).toLocaleTimeString("es-CR", {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      });
-                      const resultLabel =
-                        attempt.result === "success"
-                          ? "Coincidencia"
-                          : attempt.result === "mismatch"
-                          ? "No coincide"
-                          : "Tiempo agotado";
-                      const resultColor =
-                        attempt.result === "success"
-                          ? palette.success
-                          : attempt.result === "mismatch"
-                          ? palette.warning
-                          : palette.textMuted;
-                      return (
-                        <View key={attempt.id} style={styles.biometricRow}>
-                          <View style={styles.biometricRowCopy}>
-                            <Text style={styles.biometricRowTitle}>{attempt.label}</Text>
-                            <Text style={styles.biometricRowSubtitle}>{`${timeLabel} · ${attempt.device}`}</Text>
-                          </View>
-                          <Text style={[styles.biometricResult, { color: resultColor }]}>
-                            {resultLabel}
-                          </Text>
-                        </View>
-                      );
-                    })}
-                  </View>
-                ) : null}
+                    {biometricLoading ? (
+                      <MotiView
+                        style={styles.biometricScanLine}
+                        from={{ translateY: -30, opacity: 0.2 }}
+                        animate={{ translateY: 30, opacity: 0.9 }}
+                        transition={{
+                          translateY: {
+                            type: "timing",
+                            duration: 1000,
+                            loop: true,
+                          },
+                          opacity: {
+                            type: "timing",
+                            duration: 1000,
+                            loop: true,
+                          },
+                        }}
+                      />
+                    ) : null}
+                  </MotiView>
+                  <Text style={styles.biometricActionLabel}>
+                    {biometricLoading ? "Verificando identidad..." : "Toca para desbloquear"}
+                  </Text>
+                </Pressable>
                 {biometricHint ? (
                   <Text style={styles.biometricHint}>{biometricHint}</Text>
                 ) : null}
-                <View style={styles.biometricActions}>
-                  {biometricRegistered ? (
-                    <PrimaryButton
-                      label={biometricLoading ? "Validando..." : "Ingresar con biometría"}
-                      onPress={handleBiometricLogin}
-                      loading={biometricLoading}
-                      disabled={biometricLoading}
-                    />
-                  ) : (
-                    <Pressable
-                      onPress={handleProvisionBiometrics}
-                      style={styles.biometricSecondary}
-                      accessibilityRole="button"
-                      disabled={biometricLoading}
-                    >
-                      <MaterialCommunityIcons
-                        name="account-check-outline"
-                        size={18}
-                        color={palette.accentCyan}
-                      />
-                      <Text style={styles.biometricSecondaryLabel}>Registrar biometría demo</Text>
-                    </Pressable>
-                  )}
-                </View>
               </View>
-              <Text style={styles.helper}>
-                Davivienda 
-              </Text>
             </MotiView>
           </View>
         </MotiView>
@@ -594,101 +582,59 @@ const createStyles = (theme: Theme) => {
       borderTopWidth: 1,
       borderColor: withOpacity(palette.textPrimary, 0.06),
       paddingTop: 18,
-      gap: 16,
-    },
-    biometricHeader: {
-      flexDirection: "row",
       alignItems: "center",
       gap: 14,
     },
-    biometricIcon: {
-      width: 40,
-      height: 40,
-      borderRadius: 18,
-      alignItems: "center",
-      justifyContent: "center",
-      backgroundColor: withOpacity(palette.accentCyan, 0.12),
-    },
     biometricCopy: {
-      flex: 1,
+      alignItems: "center",
       gap: 4,
     },
     biometricTitle: {
       color: palette.textPrimary,
       fontWeight: "700",
+      fontSize: 16,
     },
     biometricSubtitle: {
       color: palette.textSecondary,
       fontSize: 13,
       lineHeight: 18,
+      textAlign: "center",
     },
-    biometricStatus: {
-      paddingHorizontal: 10,
-      paddingVertical: 6,
-      borderRadius: 14,
-    },
-    biometricStatusActive: {
-      backgroundColor: withOpacity(palette.success, 0.2),
-    },
-    biometricStatusPending: {
-      backgroundColor: withOpacity(palette.warning, 0.2),
-    },
-    biometricStatusText: {
-      color: palette.textPrimary,
-      fontSize: 12,
-      fontWeight: "700",
-    },
-    biometricHistory: {
-      gap: 12,
-    },
-    biometricRow: {
-      flexDirection: "row",
+    biometricPressable: {
       alignItems: "center",
-      justifyContent: "space-between",
-      gap: 12,
+      gap: 10,
+      paddingVertical: 4,
     },
-    biometricRowCopy: {
-      flex: 1,
-      gap: 4,
+    biometricOval: {
+      width: 180,
+      height: 104,
+      borderRadius: 60,
+      borderWidth: 2,
+      borderColor: withOpacity(palette.accentCyan, 0.6),
+      backgroundColor: withOpacity(palette.accentCyan, 0.08),
+      alignItems: "center",
+      justifyContent: "center",
+      overflow: "hidden",
     },
-    biometricRowTitle: {
-      color: palette.textPrimary,
+    biometricScanLine: {
+      position: "absolute",
+      left: 18,
+      right: 18,
+      height: 2,
+      backgroundColor: palette.accentCyan,
+      shadowColor: palette.accentCyan,
+      shadowOpacity: 0.9,
+      shadowRadius: 8,
+      elevation: 4,
+    },
+    biometricActionLabel: {
+      color: palette.accentCyan,
       fontWeight: "600",
-    },
-    biometricRowSubtitle: {
-      color: palette.textMuted,
-      fontSize: 12,
-    },
-    biometricResult: {
-      fontWeight: "700",
-      fontSize: 12,
     },
     biometricHint: {
       color: palette.textSecondary,
       fontSize: 12,
       lineHeight: 18,
-    },
-    biometricActions: {
-      gap: 12,
-    },
-    biometricSecondary: {
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "center",
-      gap: 8,
-      paddingVertical: 14,
-      borderRadius: 999,
-      borderWidth: 1,
-      borderColor: withOpacity(palette.accentCyan, 0.4),
-      backgroundColor: withOpacity(palette.accentCyan, 0.12),
-    },
-    biometricSecondaryLabel: {
-      color: palette.accentCyan,
-      fontWeight: "600",
-    },
-    helper: {
-      fontSize: 12,
-      color: palette.textMuted,
       textAlign: "center",
     },
   });
